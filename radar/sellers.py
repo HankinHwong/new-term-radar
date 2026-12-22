@@ -306,7 +306,7 @@ def window_scan(cfg: dict, state: Path, today: date | None = None) -> dict:
     c = cfg["sellers"]
     today = today or date.today()
     days = int(c.get("window_days") or 0)
-    cutoff = (today - timedelta(days=days)).isoformat() + " 00:00:00 +00:00"
+    cutoff_day = today - timedelta(days=days)
     platforms = c.get("window_platforms") or list(PLATFORMS)
     budget = int(float(c.get("window_budget_usd") or 1.8) * 1_000_000)
     start = backend.spent_micros()
@@ -317,37 +317,51 @@ def window_scan(cfg: dict, state: Path, today: date | None = None) -> dict:
     for platform in platforms:
         if platform not in PLATFORMS or backend.spent_micros() - start >= budget:
             continue
-        token = ""
+        # Referring domains has no search_after_token; offset is capped, so split the big platforms
+        # (Stripe) into 10-day slices and page each slice with offset.
+        if platform == "stripe":
+            chunks, end = [], today
+            while end > cutoff_day:
+                begin = max(cutoff_day, end - timedelta(days=10))
+                chunks.append((begin, end))
+                end = begin
+        else:
+            chunks = [(cutoff_day, today)]
         got_any = False
-        while backend.spent_micros() - start < budget:
-            body = {"target": PLATFORMS[platform][0], "limit": 1000, "order_by": ["first_seen,desc"],
-                    "backlinks_status_type": "live", "filters": [["first_seen", ">", cutoff]]}
-            if token:
-                body["search_after_token"] = token
-            try:
-                data, _cost = backend.call([{"call_id": "w", "tool": DOMAINS, "arguments": {"body": [body]}}])
-            except AisaError as exc:
-                errors.append(f"{platform}: {str(exc)[:120]}")
+        for begin, end in chunks:
+            if backend.spent_micros() - start >= budget:
                 break
-            res = result(data, "w")
-            items = res.get("items") or []
-            token = res.get("search_after_token") or ""
-            got_any = got_any or bool(items)
-            for it in items:
-                host = (it.get("domain") or "").lower().removeprefix("www.")
-                if not host or shared(host):
-                    continue
-                rank = int(it.get("rank") or 0)
-                if rank > c.get("rank_max", 350):
-                    continue
-                day = str(it.get("first_seen") or "")[:10]
-                if not day or day < cutoff[:10]:
-                    continue
-                cur = sites.get(host)
-                if cur is None or day < cur["first_seen"]:
-                    sites[host] = {"host": host, "platform": platform, "first_seen": day, "rank": rank}
-            if not items or len(items) < 1000 or not token:
-                break
+            filters = [["first_seen", ">", begin.isoformat() + " 00:00:00 +00:00"], "and",
+                       ["first_seen", "<=", end.isoformat() + " 00:00:00 +00:00"]]
+            offset = 0
+            while backend.spent_micros() - start < budget:
+                body = {"target": PLATFORMS[platform][0], "limit": 1000, "offset": offset,
+                        "order_by": ["first_seen,desc"], "backlinks_status_type": "live", "filters": filters}
+                try:
+                    data, _cost = backend.call([{"call_id": "w", "tool": DOMAINS, "arguments": {"body": [body]}}])
+                except AisaError as exc:
+                    errors.append(f"{platform}: {str(exc)[:120]}")
+                    break
+                res = result(data, "w")
+                items = res.get("items") or []
+                total = int(res.get("total_count") or 0)
+                got_any = got_any or bool(items)
+                for it in items:
+                    host = (it.get("domain") or "").lower().removeprefix("www.")
+                    if not host or shared(host):
+                        continue
+                    rank = int(it.get("rank") or 0)
+                    if rank > c.get("rank_max", 350):
+                        continue
+                    day = str(it.get("first_seen") or "")[:10]
+                    if not day or day < cutoff_day.isoformat():
+                        continue
+                    cur = sites.get(host)
+                    if cur is None or day < cur["first_seen"]:
+                        sites[host] = {"host": host, "platform": platform, "first_seen": day, "rank": rank}
+                offset += len(items)
+                if not items or len(items) < 1000 or offset >= total or offset >= 10000:
+                    break
         if got_any:
             scanned.append(platform)
     hosts = list(sites)
