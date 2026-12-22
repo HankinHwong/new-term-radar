@@ -16,7 +16,15 @@
     "Discord": "\\bdiscord\\b|discordapp|discord\\.gg|discord\\.js|discord\\.py"
   },
 
-  "sellers": {"max_leads": 30},
+  "breakout": {"window_days": 90},
+
+  "sellers": {
+    "max_leads": 30,
+    "window_days": 90,
+    "window_budget_usd": 1.8,
+    "window_workers": 64,
+    "window_platforms": ["polar", "creem", "lemonsqueezy", "paddle", "dodo", "waffo", "stripe"]
+  },
 
   "known_terms": ["claude code"],
   "stop_words": [],

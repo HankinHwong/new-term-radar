@@ -119,6 +119,8 @@ T = {
     "other_terms": ("Other rising terms (judged common words): ", "其他上升词(判为普通词):"),
     "topic_h": ("### Topic: {name}", "### 主题:{name}"),
     "topic_sellers_h": ("### Topic: {name} · new paid sites ({n})", "### 主题：{name} · 新付费站点({n})"),
+    "sellers_window_intro": ("Sites whose first payment link is within the last {days} days: {n:,} sites ({platforms}); {topics} matches: {hits}.",
+                             "近 {days} 天首次挂收款链接的站：{n:,} 个（{platforms}）；{topics} 相关 {hits} 个。"),
     "sellers_cols_topic": ("| Site | Kind | Takes money with | What it is (its own words) | First payment link |",
                            "| 站点 | 类型 | 收款平台 | 是什么(站方自己的描述) | 首次挂收款链接 |"),
     "topic_none": ("Nothing new on this topic today", "今天没有相关的新词"),

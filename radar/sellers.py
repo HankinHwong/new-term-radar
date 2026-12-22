@@ -43,7 +43,7 @@ import re
 import urllib.request
 import zlib
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 from . import UA, aisa, backend, goanyapi, snap
@@ -180,12 +180,12 @@ def first_day(host: str, sites: dict[str, str]) -> str:
     return next((sites[d] for d in (".".join(parts[i:]) for i in range(len(parts) - 1)) if d in sites), "")
 
 
-def page_words(host: str, limit: int = PAGE_BYTES) -> tuple[str, str]:
+def page_words(host: str, limit: int = PAGE_BYTES, timeout: float = 15) -> tuple[str, str]:
     """(title, description) of the seller's home page, reading at most `limit` bytes off the wire
     (gzip when the site offers it); empty when it does not answer."""
     try:
         req = urllib.request.Request(f"https://{host}/", headers={"User-Agent": UA, "Accept-Encoding": "gzip"})
-        with urllib.request.urlopen(req, timeout=15) as res:
+        with urllib.request.urlopen(req, timeout=timeout) as res:
             raw = res.read(limit)
             if res.headers.get("Content-Encoding", "").lower() == "gzip":
                 raw = zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(raw, PAGE_BYTES)   # a cut stream decodes as far as it goes
@@ -299,8 +299,85 @@ def fresh(c: dict, seen: dict[str, str], table: dict = PLATFORMS, own: bool = Tr
     return out
 
 
+def window_scan(cfg: dict, state: Path, today: date | None = None) -> dict:
+    """Sites whose first link to a payment platform is within `window_days`, kept when their home page
+    matches a topic in config.json. Reads referring domains only (one call per 1,000 sites), then fetches
+    each home page free of charge; stops at `window_budget_usd`."""
+    c = cfg["sellers"]
+    today = today or date.today()
+    days = int(c.get("window_days") or 0)
+    cutoff = (today - timedelta(days=days)).isoformat() + " 00:00:00 +00:00"
+    platforms = c.get("window_platforms") or list(PLATFORMS)
+    budget = int(float(c.get("window_budget_usd") or 1.8) * 1_000_000)
+    start = backend.spent_micros()
+    patterns = {name: re.compile(p, re.I) for name, p in (cfg.get("topics") or {}).items()}
+    sites: dict[str, dict] = {}
+    errors: list[str] = []
+    scanned: list[str] = []
+    for platform in platforms:
+        if platform not in PLATFORMS or backend.spent_micros() - start >= budget:
+            continue
+        token = ""
+        got_any = False
+        while backend.spent_micros() - start < budget:
+            body = {"target": PLATFORMS[platform][0], "limit": 1000, "order_by": ["first_seen,desc"],
+                    "backlinks_status_type": "live", "filters": [["first_seen", ">", cutoff]]}
+            if token:
+                body["search_after_token"] = token
+            try:
+                data, _cost = backend.call([{"call_id": "w", "tool": DOMAINS, "arguments": {"body": [body]}}])
+            except AisaError as exc:
+                errors.append(f"{platform}: {str(exc)[:120]}")
+                break
+            res = result(data, "w")
+            items = res.get("items") or []
+            token = res.get("search_after_token") or ""
+            got_any = got_any or bool(items)
+            for it in items:
+                host = (it.get("domain") or "").lower().removeprefix("www.")
+                if not host or shared(host):
+                    continue
+                rank = int(it.get("rank") or 0)
+                if rank > c.get("rank_max", 350):
+                    continue
+                day = str(it.get("first_seen") or "")[:10]
+                if not day or day < cutoff[:10]:
+                    continue
+                cur = sites.get(host)
+                if cur is None or day < cur["first_seen"]:
+                    sites[host] = {"host": host, "platform": platform, "first_seen": day, "rank": rank}
+            if not items or len(items) < 1000 or not token:
+                break
+        if got_any:
+            scanned.append(platform)
+    hosts = list(sites)
+    workers = int(c.get("window_workers") or 64)
+    with ThreadPoolExecutor(workers) as pool:
+        words = list(pool.map(lambda h: page_words(h, 64_000, timeout=4), hosts))
+    matches = []
+    for host, (title, desc) in zip(hosts, words):
+        text = f"{host} {title} {desc}"
+        hit = next((name for name, pat in patterns.items() if pat.search(text)), "")
+        if not hit:
+            continue
+        r = sites[host]
+        r.update(title=title, description=desc, term=term_of(host, title),
+                 kind=kind_by_rules({"host": host, "title": title, "description": desc}), topic=hit)
+        matches.append(r)
+    matches.sort(key=lambda r: (r["first_seen"], r["rank"]), reverse=True)
+    matches = matches[:c.get("max_leads", 30)]
+    terms = [{"term": r["term"], "recent": 1, "about": (f"https://{r['host']}/", f"{r['title']}. {r['description']}".strip(". ")),
+              "examples": [f"{r['host']} · {LABEL[r['platform']]} · {r['first_seen']}"],
+              "note": t("note_seller", via=LABEL[r["platform"]], day=r["first_seen"], kind=t("sk_" + r["kind"]))} for r in matches]
+    return {"links": len(sites), "old": 0, "new": len(sites), "first_run": False, "sellers": matches, "terms": terms,
+            "errors": errors, "kind_error": "", "cost_micros": backend.spent_micros() - start, "platforms": scanned,
+            "window_days": days, "topics": list(patterns), "topic_matches": len(matches)}
+
+
 def sellers(cfg: dict, state: Path, today: date | None = None) -> dict:
     c = cfg["sellers"]
+    if c.get("window_days"):
+        return window_scan(cfg, state, today)
     today = today or date.today()
     path = state / "sellers.json.gz"
     seen: dict[str, str] = snap.load(path) or {}

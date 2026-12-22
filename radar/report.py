@@ -303,6 +303,8 @@ def _tail_lines(td: dict) -> list[str]:
 
 def _seller_topic_lines(sl: dict, cfg: dict) -> list[str]:
     """New paid sites whose domain, title or description matches a topic in config.json."""
+    if sl.get("window_days"):
+        return []
     rows = sl.get("sellers") or []
     lines = []
     for name, pattern in cfg.get("topics", {}).items():
@@ -324,6 +326,25 @@ def _seller_lines(sl: dict, cfg: dict | None = None) -> list[str]:
         return []
     lines = ["", t("sellers_h"), ""]
     rows = sl.get("sellers") or []
+    if sl.get("window_days"):
+        platforms = "、".join(sellers.LABEL.get(p, p) for p in sl.get("platforms") or [])
+        topics = "、".join(sl.get("topics") or [])
+        lines.append(t("sellers_window_intro", days=sl["window_days"], n=sl.get("links", 0), platforms=platforms,
+                       topics=topics, hits=len(rows)))
+        if not rows:
+            if sl.get("errors"):
+                lines.append(t("sellers_err", why="; ".join(sl["errors"][:3])))
+            return lines + ["", t("sellers_note")]
+        lines += ["", t("sellers_cols"), "|---" * 8 + "|"]
+        for s in rows:
+            what = _cell((s["title"] + (" — " + s["description"] if s["description"] else ""))[:110]) or t("dash")
+            seen = f"{s['visits']:,}" if s.get("visits") else t("dash")
+            ai = f" ({s['ai_share'] * 100:.1f}%)" if s.get("ai_share") is not None else ""
+            lines.append(f"| [{s['host']}](https://{s['host']}/) | {t('sk_' + s.get('kind', 'other'))} | {sellers.LABEL[s['platform']]} | {what} | "
+                         f"{seen} | {s.get('registered') or t('dash')} | {(s.get('top_source') or t('dash')) + ai} | {s['first_seen']} |")
+        if sl.get("errors"):
+            lines.append(t("sellers_err", why="; ".join(sl["errors"][:3])))
+        return lines + ["", t("sellers_note")]
     if not rows:
         return lines + [t("recent_none", why="; ".join(sl.get("errors") or []) or sl.get("error") or t("sellers_none"))]
     platforms = "、".join(sellers.LABEL.get(p, p) for p in sl.get("platforms") or sellers.PLATFORMS)
