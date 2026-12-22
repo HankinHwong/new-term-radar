@@ -49,7 +49,7 @@ from datetime import date
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import asks, breakout, config, feeds, gsc, money, new_sites, notify, pains, report, review, revenue, seller_history, sellers, \
+from . import asks, backend, breakout, config, feeds, gsc, money, new_sites, notify, pains, report, review, revenue, seller_history, sellers, \
     sidelights, sitemaps, sources, store, usecases
 from .i18n import t
 
@@ -75,6 +75,7 @@ def _finish(args, text: str, subject: str) -> None:
     if args.out:
         Path(args.out).write_text(text)
     print(text)
+    print(backend.budget_line(), file=sys.stderr)
     if args.mail:
         print(notify.send(subject, text))
 
@@ -189,6 +190,7 @@ def cmd_keywords(args, cfg: dict, state: Path) -> int:
     if args.out:
         Path(args.out).write_text(out)
     print(out)
+    print(backend.budget_line(), file=sys.stderr)
     return 0
 
 

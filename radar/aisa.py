@@ -139,6 +139,11 @@ def take_chat_cost() -> int:
     return spent
 
 
+def peek_chat_cost() -> int:
+    """The accumulated chat cost in micro-USD, without resetting it."""
+    return _CHAT_COST_MICROS
+
+
 def chat(model: str, system: str, user: str, max_tokens: int = 1500) -> str:
     global _CHAT_COST_MICROS
     body = _post(CHAT, {"model": model, "temperature": 0, "max_tokens": max_tokens, "messages": [

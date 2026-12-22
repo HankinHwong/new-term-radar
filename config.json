@@ -1,0 +1,24 @@
+{
+  "lang": "zh",
+
+  "x_accounts": {
+    "labs": ["AnthropicAI", "OpenAI", "huggingface"],
+    "bloggers": ["dotey", "simonw"]
+  },
+
+  "sitemaps": {
+    "futurepedia": {"index": "https://www.futurepedia.io/sitemap_tools.xml", "pause": 2},
+    "dang": {"index": "https://dang.ai/sitemap.xml", "pause": 2},
+    "aitoptools": {"index": "https://aitoptools.com/sitemap.xml", "pause": 2}
+  },
+
+  "topics": {
+    "AI video": "\\bvideos?\\b|animat|avatar|lip ?sync|seedance|\\bveo\\b|\\bsora\\b|kling|hailuo|remotion|hyperframes"
+  },
+
+  "known_terms": ["claude code"],
+  "stop_words": [],
+
+  "judge": {"model": "", "min_score": 0.5},
+  "usecases": {"per_day": 0, "model": "claude-sonnet-4-6", "benchmark": "gpts", "min_volume": 50, "min_daily": 300, "related": true, "related_geo": "US", "country_trends": true, "country_min_volume": 1000, "country_max": 8}
+}

@@ -16,16 +16,54 @@ import json
 import os
 import urllib.error
 import urllib.request
+from decimal import Decimal, InvalidOperation
 
 from . import UA, aisa, glasser
 from .aisa import AisaError
 
 LLM_TIMEOUT = aisa.CHAT_TIMEOUT
 _LLM_COST_MICROS = 0
+_SPENT_MICROS = 0
 
 
 class NoLLM(AisaError):
     """No model to ask: neither RADAR_LLM_BASE_URL nor an AIsa key."""
+
+
+class BudgetExceeded(AisaError):
+    """The run reached RADAR_MAX_USD; later paid calls are refused."""
+
+
+def _budget_cap_micros() -> int:
+    raw = os.environ.get("RADAR_MAX_USD", "").strip()
+    if not raw:
+        return 0
+    try:
+        value = Decimal(raw)
+    except InvalidOperation:
+        raise AisaError(f"RADAR_MAX_USD is not a number: {raw!r}") from None
+    return int((value * 1_000_000).to_integral_value()) if value > 0 else 0
+
+
+def _check_budget() -> None:
+    cap = _budget_cap_micros()
+    if cap and _SPENT_MICROS >= cap:
+        raise BudgetExceeded(f"budget reached: ${_SPENT_MICROS / 1_000_000:.4f} of ${cap / 1_000_000:.2f} (RADAR_MAX_USD)")
+
+
+def _charge(micros: int) -> None:
+    global _SPENT_MICROS
+    _SPENT_MICROS += max(0, int(micros or 0))
+
+
+def spent_micros() -> int:
+    return _SPENT_MICROS
+
+
+def budget_line() -> str:
+    cap = _budget_cap_micros()
+    line = f"[budget] spent ${_SPENT_MICROS / 1_000_000:.4f}"
+    return line + (f" of ${cap / 1_000_000:.2f} (RADAR_MAX_USD)" if cap else "")
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -66,6 +104,7 @@ def call(calls: list[dict]) -> tuple[dict[str, dict], int]:
     micro-USD). Calls that failed are left out; a request that failed raises an AisaError."""
     if not calls:
         return {}, 0
+    _check_budget()
     to_glasser = [c for c in calls if glasser.key() and glasser.sells(c["tool"], c.get("arguments") or {})]
     to_aisa = [c for c in calls if c not in to_glasser]
     out, cost = {}, 0
@@ -75,6 +114,7 @@ def call(calls: list[dict]) -> tuple[dict[str, dict], int]:
     if to_glasser:
         got, spent = glasser.call(to_glasser)
         out, cost = {**out, **got}, cost + spent
+    _charge(cost)
     return out, cost
 
 
@@ -90,10 +130,14 @@ def call_all(calls: list[dict]) -> tuple[dict[str, dict], int]:
 
 def rest(path: str, task: dict) -> tuple[dict, int]:
     """One DataForSEO live task by its path: (its first result, cost in micro-USD)."""
+    _check_budget()
     if glasser.key() and path in glasser.REST:
-        return glasser.rest(path, task)
-    _need_aisa([{"tool": path}])
-    return aisa.rest(path, task)
+        result, cost = glasser.rest(path, task)
+    else:
+        _need_aisa([{"tool": path}])
+        result, cost = aisa.rest(path, task)
+    _charge(cost)
+    return result, cost
 
 
 def llm() -> str:
@@ -108,11 +152,19 @@ def chat(model: str, system: str, user: str, max_tokens: int = 1500) -> str:
     replaces `model` on that endpoint."""
     source = llm()
     if source == "AIsa":
-        return aisa.chat(model, system, user, max_tokens)
+        _check_budget()
+        before = aisa.peek_chat_cost()
+        text = aisa.chat(model, system, user, max_tokens)
+        _charge(aisa.peek_chat_cost() - before)
+        return text
     if not source:
         raise NoLLM("no model to ask: set RADAR_LLM_BASE_URL (any OpenAI-compatible endpoint, with RADAR_LLM_API_KEY "
                     "and RADAR_LLM_MODEL) or AISA_API_KEY")
-    return _openai_chat(os.environ.get("RADAR_LLM_MODEL", "").strip() or model, system, user, max_tokens)
+    _check_budget()
+    before = _LLM_COST_MICROS
+    text = _openai_chat(os.environ.get("RADAR_LLM_MODEL", "").strip() or model, system, user, max_tokens)
+    _charge(_LLM_COST_MICROS - before)
+    return text
 
 
 def _endpoint() -> str:
