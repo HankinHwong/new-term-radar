@@ -75,12 +75,18 @@ def _cost(*blocks: dict) -> str:
     return f"${sum(int(b.get('cost_micros') or 0) for b in blocks) / 1e6:.3f}"
 
 
+def _lead_text(r: dict) -> str:
+    about = r.get("about")
+    about_text = " ".join(str(x) for x in about) if isinstance(about, (list, tuple)) else str(about or "")
+    return r["term"] + " " + " ".join(r["examples"][:2]) + " " + about_text
+
+
 def topic_lines(cfg: dict, lead: list[dict], b: dict[str, dict], gsc: dict) -> list[str]:
     """Per topic in config.json: the leads, breakout repos and new queries that match it."""
     lines = []
     for name, pattern in cfg["topics"].items():
         pat = re.compile(pattern, re.I)
-        hits = [r for r in named(cfg, lead) if pat.search(r["term"] + " " + " ".join(r["examples"][:2]))]
+        hits = [r for r in named(cfg, lead) if pat.search(_lead_text(r))]
         repos = [r for r in b["breakout"].get("repos") or [] if pat.search(r["repo"] + " " + r["description"])]
         queries = [q for q in gsc.get("queries") or [] if pat.search(q["query"])]
         lines += ["", t("topic_h", name=name), ""]
@@ -295,7 +301,25 @@ def _tail_lines(td: dict) -> list[str]:
     return ["", t("tails_h"), "", t("tails_cols"), "|---|---|"] + [f"| {r['phrase']} | {r['volume']:,} |" for r in td["rows"][:20]]
 
 
-def _seller_lines(sl: dict) -> list[str]:
+def _seller_topic_lines(sl: dict, cfg: dict) -> list[str]:
+    """New paid sites whose domain, title or description matches a topic in config.json."""
+    rows = sl.get("sellers") or []
+    lines = []
+    for name, pattern in cfg.get("topics", {}).items():
+        pat = re.compile(pattern, re.I)
+        hits = [s for s in rows if pat.search(" ".join([s.get("host", ""), s.get("term", ""), s.get("title", ""),
+                                                         s.get("description", "")]))]
+        if not hits:
+            continue
+        lines += ["", t("topic_sellers_h", name=name, n=len(hits)), "", t("sellers_cols_topic"), "|---|---|---|---|---|"]
+        for s in hits:
+            what = _cell((s["title"] + (" — " + s["description"] if s["description"] else ""))[:110]) or t("dash")
+            lines.append(f"| [{s['host']}](https://{s['host']}/) | {t('sk_' + s.get('kind', 'other'))} | {sellers.LABEL[s['platform']]} | "
+                         f"{what} | {s['first_seen']} |")
+    return lines
+
+
+def _seller_lines(sl: dict, cfg: dict | None = None) -> list[str]:
     if sl.get("skipped"):
         return []
     lines = ["", t("sellers_h"), ""]
@@ -314,6 +338,7 @@ def _seller_lines(sl: dict) -> list[str]:
         lines.append(t("sellers_err", why="; ".join(sl["errors"][:3])))
     if sl.get("kind_error"):
         lines.append(t("sellers_kind_err"))
+    lines += _seller_topic_lines(sl, cfg or {})
     return lines + ["", t("sellers_note")]
 
 
@@ -460,7 +485,7 @@ def daily(cfg: dict, lead: list[dict], b: dict[str, dict], gsc: dict, rev: dict,
     lines += _new_site_lines(b.get("newsite", {"skipped": True}), cfg)
     lines += _revenue_lines(b.get("revenue", {"skipped": True}), cfg)
     lines += _asks_lines(b.get("ask", {"skipped": True}), cfg)
-    lines += _seller_lines(b.get("seller", {"skipped": True}))
+    lines += _seller_lines(b.get("seller", {"skipped": True}), cfg)
     lines += _builder_lines(b.get("builder", {"skipped": True}))
     lines += _feed_lines(b.get("feed", {"skipped": True}))
     lines += _money_lines(b.get("money", {"skipped": True}))

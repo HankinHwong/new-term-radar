@@ -13,8 +13,11 @@
   },
 
   "topics": {
-    "AI video": "\\bvideos?\\b|animat|avatar|lip ?sync|seedance|\\bveo\\b|\\bsora\\b|kling|hailuo|remotion|hyperframes"
+    "AI video": "\\bvideos?\\b|animat|avatar|lip ?sync|seedance|\\bveo\\b|\\bsora\\b|kling|hailuo|remotion|hyperframes",
+    "Discord": "\\bdiscord\\b|discordapp|discord\\.gg|discord\\.js|discord\\.py"
   },
+
+  "sellers": {"max_leads": 30},
 
   "known_terms": ["claude code"],
   "stop_words": [],

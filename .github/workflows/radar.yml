@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       command:
-        description: "daily, sources, keywords or sellers (weekly payment signals now)"
+        description: "daily, sources, keywords or sellers"
         type: choice
         options: [daily, sources, keywords, sellers]
         default: daily
@@ -61,7 +61,7 @@ jobs:
           elif [ "$COMMAND" = "sources" ]; then
             python -m radar sources --skip "$SKIP" --out report.md
           elif [ "$COMMAND" = "sellers" ]; then
-            python -m radar daily --sellers --skip "x,hf,breakout,sitemaps,newsites,revenue,asks,builders,gsc,review,judge,usecases,tutorials,feeds,money,sidelights" --out report.md
+            python -m radar daily --sellers --skip "x,hf,breakout,sitemaps,newsites,revenue,asks,builders,money,sidelights,review,usecases,feeds,tutorials,gsc" --out report.md
           else
             python -m radar daily --skip "$SKIP" --out report.md
           fi
